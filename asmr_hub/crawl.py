@@ -965,7 +965,14 @@ def crawl_bilibili(
             time.sleep(1.1)
 
     for keyword, max_pages in BILI_KEYWORDS:
-        pages_for_query = page_limit or (max_pages if full else min(2, max_pages))
+        if page_limit:
+            pages_for_query = page_limit
+        elif full:
+            pages_for_query = max_pages
+        else:
+            # Startup/incremental runs only need the newest page per keyword;
+            # the main keywords get a second page for safety.
+            pages_for_query = 2 if keyword in ("ASMR", "ASMR助眠", "助眠") else 1
         collect(keyword, pages_for_query, "totalrank" if full else "pubdate")
 
     # Her channel is a key special case: the generic ASMR queries only surface
@@ -1323,6 +1330,200 @@ def crawl_asmr_online(
 
 
 # ---------------------------------------------------------------------------
+# Lightweight "is there anything new?" checks (run on every launch)
+# ---------------------------------------------------------------------------
+
+
+def _db_has_item(conn: sqlite3.Connection, item_id: str) -> bool:
+    return conn.execute("SELECT 1 FROM items WHERE id=?", (item_id,)).fetchone() is not None
+
+
+def _db_max_native(conn: sqlite3.Connection, site: str) -> int:
+    row = conn.execute(
+        "SELECT MAX(native_order) FROM items WHERE site=?", (site,)
+    ).fetchone()
+    return int(row[0] or 0) if row and row[0] else 0
+
+
+def _check_wp_site(conn: sqlite3.Connection, site: str, base: str) -> bool:
+    data = get_json(
+        f"{base}/wp-json/wp/v2/posts?per_page=1&orderby=date&order=desc&_fields=id,date"
+    )
+    if not isinstance(data, list) or not data:
+        return False
+    latest = data[0]
+    latest_id = int(latest.get("id") or 0)
+    latest_date = parse_date(latest.get("date")) or ""
+    if latest_id > _db_max_native(conn, site):
+        return True
+    known = max_published(conn, site) or ""
+    return bool(latest_date and known and latest_date > known)
+
+
+def _check_author_site(conn: sqlite3.Connection, site: str, base: str, paths) -> bool:
+    existing = existing_ids(conn, site)
+    for path in paths.values():
+        html = get_html(absolute(base, path))
+        if not html:
+            continue
+        soup = soup_of(html)
+        for card in soup.select(".list-item"):
+            parsed = parse_author_card(card, site, "cn", base)
+            if parsed and f"{site}:a:{parsed['id']}" not in existing:
+                return True
+    return False
+
+
+def _check_miasmr(conn: sqlite3.Connection) -> bool:
+    html = get_html("https://miasmr.com/zh")
+    if not html:
+        return False
+    items = parse_miasmr_cards(html, "综合")
+    if not items:
+        # Fall back to the public feed's first page.
+        data = fetch_miasmr_category_page(1, 2)
+        entries = (data or {}).get("items") or []
+        if not entries:
+            return False
+        return int(entries[0].get("id") or 0) > _db_max_native(conn, "miasmr")
+    latest = max(int(item["native_order"]) for item in items)
+    return latest > _db_max_native(conn, "miasmr")
+
+
+def _check_bilibili(conn: sqlite3.Connection) -> bool:
+    session = requests.Session()
+    session.headers.update(HEADERS)
+    session.headers["Referer"] = "https://www.bilibili.com/"
+    try:
+        session.get("https://www.bilibili.com/", timeout=25)
+    except Exception:
+        pass
+    try:
+        response = session.get(
+            "https://api.bilibili.com/x/web-interface/search/type",
+            params={"search_type": "video", "keyword": "ASMR", "page": 1, "order": "pubdate"},
+            timeout=30,
+        )
+        if response.status_code != 200:
+            return False
+        payload = response.json()
+    except Exception:
+        return False
+    if payload.get("code") != 0:
+        return False
+    for entry in (payload.get("data") or {}).get("result") or []:
+        bvid = clean_text(entry.get("bvid") or "")
+        if bvid and not _db_has_item(conn, f"bilibili:w:{bvid}"):
+            return True
+    return False
+
+
+def _check_youtube(conn: sqlite3.Connection) -> bool:
+    session = requests.Session()
+    session.headers.update(HEADERS)
+    session.headers["Accept-Language"] = "zh-CN,zh;q=0.9,en;q=0.8"
+    try:
+        response = session.get(
+            "https://www.youtube.com/results",
+            params={"search_query": "ASMR"},
+            timeout=35,
+        )
+        if response.status_code != 200:
+            return False
+        match = re.search(r"var ytInitialData = (\{.*?\});</script>", response.text, re.S)
+        if not match:
+            return False
+        payload = json.loads(match.group(1))
+    except Exception:
+        return False
+
+    def walk(node):
+        if isinstance(node, dict):
+            if "videoRenderer" in node:
+                yield node["videoRenderer"]
+            for value in node.values():
+                yield from walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from walk(value)
+
+    for video in walk(payload):
+        video_id = clean_text(video.get("videoId") or "")
+        if video_id and not _db_has_item(conn, f"youtube:w:{video_id}"):
+            return True
+    return False
+
+
+def _check_sleepisland(conn: sqlite3.Connection) -> bool:
+    html = get_html(SLEEP_ISLAND_BASE)
+    if not html:
+        return False
+    soup = soup_of(html)
+    for button in soup.select("button.ep-play[data-preview-src]"):
+        audio = (button.get("data-preview-src") or "").split("?")[0]
+        stem = Path(audio).stem
+        if stem and not _db_has_item(conn, f"sleepisland:w:{stem}"):
+            return True
+    return False
+
+
+def _check_asmr_online(conn: sqlite3.Connection) -> bool:
+    html = get_html(ASMR_ONLINE_BASE)
+    if not html:
+        return False
+    for video_id in dict.fromkeys(re.findall(r"ytimg\.com/vi/([^/]+)", html)):
+        if not _db_has_item(conn, f"youtube:w:{video_id}") and not _db_has_item(
+            conn, f"asmronline:w:{video_id}"
+        ):
+            return True
+    return False
+
+
+def site_needs_update(conn: sqlite3.Connection, site: str) -> bool:
+    """One cheap request (or a few) to decide whether a site has new items."""
+    try:
+        if site == "asmrdq":
+            return _check_author_site(
+                conn, site, "https://asmrdq.com",
+                {"cn": "/quanbuzuozhe/guoneizuozhe", "overseas": "/quanbuzuozhe/guowaizuozhe"},
+            )
+        if site == "asmr1":
+            return _check_author_site(
+                conn, site, "https://asmr1.com",
+                {"cn": "/all/cn", "overseas": "/all/gw"},
+            )
+        if site == "asmrla":
+            return _check_wp_site(conn, site, "https://asmrla.com")
+        if site == "asmrzm2":
+            return _check_wp_site(conn, site, "https://www.asmrzm2.com")
+        if site == "miasmr":
+            return _check_miasmr(conn)
+        if site == "bilibili":
+            return _check_bilibili(conn)
+        if site == "youtube":
+            return _check_youtube(conn)
+        if site == "sleepisland":
+            return _check_sleepisland(conn)
+        if site == "asmronline":
+            return _check_asmr_online(conn)
+    except Exception:
+        log.warning("update check failed for %s", site, exc_info=True)
+        return False
+    return False
+
+
+def check_sites(conn: sqlite3.Connection, sites: Sequence[str]) -> list[str]:
+    """Return only the sites that appear to have new content."""
+    dirty: list[str] = []
+    for site in sites:
+        needed = site_needs_update(conn, site)
+        log.info("check %s: %s", site, "new content" if needed else "up to date")
+        if needed:
+            dirty.append(site)
+    return dirty
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -1354,6 +1555,15 @@ def crawl_all(
     init_db(conn)
     started = time.time()
     selected = list(sites or SOURCES)
+    if not full:
+        known = [site for site in selected if site in SOURCES]
+        try:
+            dirty = check_sites(conn, known)
+        except Exception:
+            log.exception("site check failed; falling back to full incremental crawl")
+            dirty = known
+        log.info("startup check: %d/%d sites have new content", len(dirty), len(known))
+        selected = dirty
     for site in selected:
         if site not in SOURCES:
             log.warning("unknown site: %s", site)
@@ -1369,7 +1579,9 @@ def crawl_all(
             log.exception("%s failed", site)
     remove_asmronline_duplicates(conn)
     rebuild_fts(conn)
-    set_meta(conn, "last_sync", datetime.now().strftime("%Y-%m-%dT%H:%M:%S"))
+    now_text = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    set_meta(conn, "last_check", now_text)
+    set_meta(conn, "last_sync", now_text)
     set_meta(conn, "total_items", str(count_items(conn)))
     conn.execute("PRAGMA optimize")
     conn.commit()

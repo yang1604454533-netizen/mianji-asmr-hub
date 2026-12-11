@@ -60,7 +60,7 @@ class SyncManager:
                 return False
             self.running = True
             self.error = None
-            self.message = "正在连接站点…"
+            self.message = "正在检测各站点是否有更新…"
             self.started_at = utc_now()
             self.finished_at = None
             self._thread = threading.Thread(target=self._run, daemon=True)
@@ -73,7 +73,7 @@ class SyncManager:
         started = time.time()
         try:
             crawl_all(config.db_path(), full=False)
-            self.message = "更新完成"
+            self.message = "检测完成"
         except Exception as exc:  # noqa: BLE001
             log.exception("incremental sync failed")
             self.error = str(exc)
@@ -142,6 +142,7 @@ def _meta_payload() -> dict:
             })
         total = count_items(conn)
         last_sync = get_meta(conn, "last_sync")
+        last_check = get_meta(conn, "last_check")
         authors = int(conn.execute(
             "SELECT COUNT(*) FROM items WHERE kind='author'"
         ).fetchone()[0])
@@ -154,6 +155,7 @@ def _meta_payload() -> dict:
         "total": total,
         "authors": authors,
         "last_sync": last_sync,
+        "last_check": last_check,
         "needs_sync": _needs_sync(),
         **state,
     }
@@ -164,11 +166,13 @@ def _status_payload() -> dict:
     try:
         total = count_items(conn)
         last_sync = get_meta(conn, "last_sync")
+        last_check = get_meta(conn, "last_check")
     finally:
         conn.close()
     return {
         "total": total,
         "last_sync": last_sync,
+        "last_check": last_check,
         "needs_sync": _needs_sync(),
         **SYNC.state(),
     }

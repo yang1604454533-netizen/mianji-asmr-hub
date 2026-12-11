@@ -624,6 +624,7 @@
 
   async function startRefresh(silent = false) {
     if (state.refreshing) return;
+    autoSyncStarted = true;
     state.refreshing = true;
     updateRefreshButtons();
     try {

@@ -19,7 +19,7 @@ from .db import (
     rebuild_fts,
     remove_asmronline_duplicates,
 )
-from .server import create_server
+from .server import SYNC, create_server
 
 _MUTEX = None
 
@@ -241,6 +241,15 @@ def main() -> int:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     logging.info("serving on %s", url)
+
+    # Every launch: quietly check all sites once.  crawl_all(full=False)
+    # first does a cheap "anything new?" probe per site and only crawls
+    # the sites that actually have new items.
+    try:
+        if SYNC.start():
+            logging.info("startup site check started")
+    except Exception:
+        logging.exception("startup site check could not start")
 
     try:
         import webview

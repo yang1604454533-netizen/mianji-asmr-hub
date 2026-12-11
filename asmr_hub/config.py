@@ -7,8 +7,8 @@ from pathlib import Path
 
 APP_NAME = "AsmrHub"
 APP_TITLE = "眠集 · ASMR 聚合浏览器"
-VERSION = "1.3.3"
-DATASET_VERSION = "2026-12-11-16772"
+VERSION = "1.3.4"
+DATASET_VERSION = "2026-12-11-17265"
 
 SITES = {
     "asmrdq": {

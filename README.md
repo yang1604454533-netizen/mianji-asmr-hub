@@ -57,22 +57,23 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - **深色 / 浅色主题**：自动记住偏好。
 - **键盘快捷键**：`Ctrl+K` 搜索，`/` 聚焦搜索，`Esc` 关闭侧栏或清空搜索。
 - **站外搜索**：B站、抖音、Google、贴吧、知乎、小红书的一键直达。
+- **启动自动检测**：每次打开程序都会在后台检测九个站点是否有新内容——先做轻量比对（各站最新一条/第一页），只有出现新条目的站点才增量抓取；检测期间界面可正常使用，左下角会显示检测状态，完成后列表自动刷新。侧栏「更新内容」可手动再触发一次同样检测。
 
 ## 收录来源
 
-当前展示 **16,772 条**（14,581 条作品 + 2,191 位作者）：
+当前展示 **17,265 条**（15,074 条作品 + 2,191 位作者）：
 
 | 站点 | 数量 | 内容 | 地址 |
 | --- | ---: | --- | --- |
 | ASMR大全 | 1,358 | 作者目录、平台与风格标签 | https://asmrdq.com/ |
 | ASMR第一站 | 833 | 作者目录、平台与风格标签 | https://asmr1.com/ |
 | 助眠啦 | 1,961 | 音频 / 视频作品 | https://asmrla.com/ |
-| 番茄助眠 | 1,414 | 视频作品、15 类触发音 | https://miasmr.com/zh |
+| 番茄助眠 | 1,415 | 视频作品、15 类触发音 | https://miasmr.com/zh |
 | 中文ASMR | 6,071 | 视频作品、会员/免费分类 | https://www.asmrzm2.com/yzrl/zwasmr/ |
-| 哔哩哔哩 | 4,021 | ASMR 搜索视频、UP主、封面、时长 | https://search.bilibili.com/all?keyword=ASMR |
-| YouTube | 541 | ASMR 搜索视频、频道、封面、时长 | https://www.youtube.com/results?search_query=ASMR |
+| 哔哩哔哩 | 4,439 | ASMR 搜索视频、UP主、封面、时长 | https://search.bilibili.com/all?keyword=ASMR |
+| YouTube | 616 | ASMR 搜索视频、频道、封面、时长 | https://www.youtube.com/results?search_query=ASMR |
 | Sleep Island | 338 | ASMR / 助眠播客音频 | https://www.sleepisland.org/en/podcasts/show-8882a38b0328 |
-| ASMR Online | 235 | 精选 YouTube ASMR 视频目录 | https://asmronline.net/ |
+| ASMR Online | 234 | 精选 YouTube ASMR 视频目录 | https://asmronline.net/ |
 
 其中李允儿er 相关内容单独收录了 **295 条**（含 B站 293 条），不会被成人向过滤误伤。
 
@@ -118,7 +119,7 @@ web/
   static/     前端页面、样式与交互
 tests/        单元与接口测试
 tools/        图标生成、桌面安装、调试服务端等辅助脚本
-data/seed.db  内置索引（16,772 条）
+data/seed.db  内置索引（17,265 条）
 ```
 
 ## 测试

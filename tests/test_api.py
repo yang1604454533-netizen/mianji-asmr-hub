@@ -45,11 +45,11 @@ def test_api_smoke(tmp_path, monkeypatch):
         status, meta = get(base, "/api/meta")
         assert status == 200
         assert meta["version"] == config.VERSION
-        assert meta["total"] == 16772
+        assert meta["total"] == 17265
         assert len(meta["sites"]) == 9
 
         status, data = get(base, "/api/items?per_page=5")
-        assert status == 200 and data["total"] == 16772
+        assert status == 200 and data["total"] == 17265
         assert data["facets"].get("roles")
         assert "ratings" not in data["facets"]
 
@@ -66,7 +66,7 @@ def test_api_smoke(tmp_path, monkeypatch):
         assert all(item["media"] == "audio" for item in data["items"])
 
         status, data = get(base, "/api/items?per_page=5&site=youtube")
-        assert data["total"] == 541
+        assert data["total"] == 616
 
         status, data = get(base, "/api/items?per_page=5&page=2")
         assert status == 200 and data["page"] == 2
