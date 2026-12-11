@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>眠集 · ASMR 聚合浏览器</title>
+  <link rel="icon" href="/static/favicon.ico">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.6 6.9"/><path d="M20 4v7h-7"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="m21 3-6.5 6.5"/><path d="M3 21l6.5-6.5"/><path d="M16 21h5v-5"/><path d="m21 21-6.5-6.5"/><path d="M3 3l6.5 6.5"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.2 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5 8.6 8.6 0 1 0 20.5 14.2Z"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5Z"/><path d="M19 16l.7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7Z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></symbol>
+    <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 13v-1a8 8 0 0 1 16 0v1"/><path d="M4 13h2.5v6H5a1 1 0 0 1-1-1Z"/><path d="M20 13h-2.5v6H19a1 1 0 0 0 1-1Z"/></symbol>
+  </svg>
+
+  <div class="ambient" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48">
+            <defs>
+              <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#c6a8ff"/>
+                <stop offset=".55" stop-color="#9c7bff"/>
+                <stop offset="1" stop-color="#ff9ecb"/>
+              </linearGradient>
+            </defs>
+            <rect x="2" y="2" width="44" height="44" rx="14" fill="url(#lg)" opacity=".18"/>
+            <path d="M31.5 11.5a13.5 13.5 0 1 0 5.2 22.8 11 11 0 0 1-5.2-22.8Z" fill="url(#lg)"/>
+            <path d="M13 24.5v-1M17.5 21.5v7M22 18.5v13M26.5 22v5" stroke="#f4edff" stroke-width="2.2" stroke-linecap="round" opacity=".9"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-name">眠集</div>
+          <div class="brand-sub">ASMR 聚合浏览器 · <span id="appVersion">v1.3.3</span></div>
+        </div>
+        <button class="icon-btn brand-close" id="sidebarClose" aria-label="关闭筛选">
+          <svg><use href="#i-close"/></svg>
+        </button>
+      </div>
+
+      <nav class="main-nav" aria-label="内容类型">
+        <button class="nav-item" data-nav="all">
+          <svg><use href="#i-grid"/></svg><span>全部内容</span><b id="navAll">—</b>
+        </button>
+        <button class="nav-item" data-nav="work">
+          <svg><use href="#i-headphones"/></svg><span>作品</span><b id="navWork">—</b>
+        </button>
+        <button class="nav-item" data-nav="author">
+          <svg><use href="#i-spark"/></svg><span>作者</span><b id="navAuthor">—</b>
+        </button>
+        <button class="nav-item" data-nav="fav">
+          <svg><use href="#i-heart"/></svg><span>我的收藏</span><b id="navFav">—</b>
+        </button>
+      </nav>
+
+      <div class="filter-scroll" id="filterScroll">
+        <div class="filter-head">
+          <span>筛选</span>
+          <span class="filter-head-actions">
+            <button class="text-btn" id="expandTraits">展开细分</button>
+            <button class="text-btn" id="clearAll">重置</button>
+          </span>
+        </div>
+        <div id="filters"></div>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="foot-toggles">
+          <button class="toggle" id="privacyToggle" aria-pressed="false">
+            <svg><use href="#i-eye"/></svg><span>隐私模式</span><i></i>
+          </button>
+          <button class="toggle" id="themeToggle" aria-pressed="false">
+            <svg id="themeIcon"><use href="#i-sun"/></svg><span>浅色</span><i></i>
+          </button>
+        </div>
+        <div class="sync-status" id="syncStatus">
+          <span class="sync-dot" id="syncDot"></span>
+          <span id="syncText">正在读取本地索引…</span>
+        </div>
+        <div class="external-search">
+          <span>站外搜索</span>
+          <button type="button" data-search="bilibili" title="用当前关键词搜索 B站">B站</button>
+          <button type="button" data-search="douyin" title="用当前关键词搜索抖音">抖音</button>
+          <button type="button" data-search="google" title="用当前关键词搜索 Google">Google</button>
+          <button type="button" data-search="tieba" title="用当前关键词搜索百度贴吧">贴吧</button>
+          <button type="button" data-search="zhihu" title="用当前关键词搜索知乎">知乎</button>
+          <button type="button" data-search="xiaohongshu" title="用当前关键词搜索小红书">小红书</button>
+        </div>
+        <button class="refresh-row" id="refreshBtn2">
+          <svg><use href="#i-refresh"/></svg><span>更新内容</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn menu-btn" id="menuBtn" aria-label="打开筛选">
+          <svg><use href="#i-menu"/></svg>
+        </button>
+        <label class="search-wrap">
+          <svg class="search-icon"><use href="#i-search"/></svg>
+          <input id="searchInput" type="search" autocomplete="off" spellcheck="false"
+                 placeholder="搜索标题、作者、标签…">
+          <button type="button" class="search-clear" id="searchClear" aria-label="清空搜索" hidden>
+            <svg><use href="#i-close"/></svg>
+          </button>
+          <kbd>Ctrl K</kbd>
+        </label>
+        <div class="top-actions">
+          <button class="ghost-btn shuffle-btn" id="shuffleBtn" title="按当前筛选随机挑一条">
+            <svg><use href="#i-shuffle"/></svg><span>随便听听</span>
+          </button>
+          <button class="icon-btn" id="refreshBtn" title="更新内容" aria-label="更新内容">
+            <svg><use href="#i-refresh"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="content">
+        <section class="page-head">
+          <div class="page-copy">
+            <p class="eyebrow"><span class="pulse-dot"></span> NIGHTLY ASMR LIBRARY</p>
+            <h1>今晚，听点什么？</h1>
+            <p class="sub">把九个站点收进同一个书架，更多平台可一键站外搜索。</p>
+          </div>
+          <div class="head-stats">
+            <div class="head-stat"><b id="statTotal">—</b><span>条收录</span></div>
+            <div class="head-stat"><b id="statSites">5</b><span>个来源</span></div>
+            <div class="head-stat"><b id="statAuthors">—</b><span>位作者</span></div>
+          </div>
+        </section>
+
+        <div class="results-bar">
+          <div class="result-copy">
+            <span id="resultSummary">正在整理书架…</span>
+            <span class="result-hint" id="resultHint"></span>
+          </div>
+          <div class="result-tools">
+            <label class="sort-wrap">
+              <span>排序</span>
+              <select id="sortSelect">
+                <option value="smart">智能排序</option>
+                <option value="latest">最新收录</option>
+                <option value="oldest">最早收录</option>
+                <option value="title">标题顺序</option>
+                <option value="random">随机漫游</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="active-filters" id="activeFilters" hidden></div>
+
+        <div class="grid" id="grid" aria-live="polite"></div>
+        <div class="empty" id="empty" hidden>
+          <div class="empty-art" aria-hidden="true">
+            <svg viewBox="0 0 160 120">
+              <circle cx="80" cy="58" r="34" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="1.5" stroke-dasharray="3 7"/>
+              <path d="M84 28a27 27 0 1 0 23 38 22 22 0 0 1-23-38Z" fill="currentColor" opacity=".16"/>
+              <path d="M40 84c9-9 18-9 27 0s18 9 27 0 18-9 27 0" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1.6" stroke-linecap="round"/>
+              <circle cx="124" cy="35" r="2" fill="currentColor" opacity=".5"/>
+              <circle cx="35" cy="42" r="1.5" fill="currentColor" opacity=".4"/>
+            </svg>
+          </div>
+          <h3>这里暂时很安静</h3>
+          <p>没有找到匹配的内容，试试换个关键词，或清掉几项筛选。</p>
+          <button class="primary-btn" id="emptyClear">清空筛选</button>
+        </div>
+
+        <div class="load-wrap" id="loadWrap" hidden>
+          <button class="load-more" id="loadMore">加载更多</button>
+          <div class="end-note" id="endNote" hidden>已经翻到书架尽头了</div>
+        </div>
+        <div class="sentinel" id="sentinel" aria-hidden="true"></div>
+      </div>
+    </main>
+  </div>
+
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
