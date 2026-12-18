@@ -29,7 +29,7 @@ DURATION_LABELS = {
     "epic": "60 分钟以上",
 }
 
-SITE_ORDER = ["asmrdq", "asmr1", "asmrla", "miasmr", "asmrzm2", "bilibili", "youtube", "sleepisland", "asmronline"]
+SITE_ORDER = ["asmrdq", "asmr1", "asmrla", "miasmr", "asmrzm2", "bilibili", "youtube", "sleepisland", "asmronline", "asmr521", "ufov8", "asmrsp", "asmrone", "niconico", "applepodcast"]
 DURATION_LABELS_ORDER = ["short", "mid", "long", "epic"]
 
 

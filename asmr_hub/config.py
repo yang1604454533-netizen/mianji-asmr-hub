@@ -7,8 +7,8 @@ from pathlib import Path
 
 APP_NAME = "AsmrHub"
 APP_TITLE = "眠集 · ASMR 聚合浏览器"
-VERSION = "1.3.4"
-DATASET_VERSION = "2026-12-11-17265"
+VERSION = "1.4.0"
+DATASET_VERSION = "2026-12-18-61539"
 
 SITES = {
     "asmrdq": {
@@ -73,6 +73,48 @@ SITES = {
         "home": "https://asmronline.net/",
         "color": "#f6a623",
         "domains": ("asmronline.net", "youtube.com", "youtu.be", "ytimg.com"),
+    },
+    "asmr521": {
+        "name": "音声圈",
+        "short": "音声圈",
+        "home": "https://www.asmr521.com/",
+        "color": "#ff7f9e",
+        "domains": ("asmr521.com",),
+    },
+    "ufov8": {
+        "name": "ASMR吧",
+        "short": "ASMR吧",
+        "home": "https://www.ufov8.com/",
+        "color": "#64d2a4",
+        "domains": ("ufov8.com",),
+    },
+    "asmrsp": {
+        "name": "ASMR第一",
+        "short": "ASMR第一",
+        "home": "https://www.asmrsp.com/",
+        "color": "#ffb454",
+        "domains": ("asmrdy.com", "asmrsp.com", "zklhy.com"),
+    },
+    "asmrone": {
+        "name": "ASMR.one",
+        "short": "ASMR.one",
+        "home": "https://asmr.one/",
+        "color": "#7b6cff",
+        "domains": ("asmr.one",),
+    },
+    "niconico": {
+        "name": "Niconico",
+        "short": "Nico",
+        "home": "https://www.nicovideo.jp/search/ASMR",
+        "color": "#f08a5d",
+        "domains": ("nicovideo.jp", "nimg.jp"),
+    },
+    "applepodcast": {
+        "name": "Apple 播客",
+        "short": "播客",
+        "home": "https://podcasts.apple.com/",
+        "color": "#b36bff",
+        "domains": ("apple.com", "mzstatic.com"),
     },
 }
 

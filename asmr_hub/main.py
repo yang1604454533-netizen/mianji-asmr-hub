@@ -61,7 +61,6 @@ def merge_seed(conn, seed) -> None:
         conn.commit()
     finally:
         conn.execute("DETACH DATABASE seeddb")
-    rebuild_fts(conn)
 
 
 def ensure_database() -> None:

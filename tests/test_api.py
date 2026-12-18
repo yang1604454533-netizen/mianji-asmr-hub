@@ -45,16 +45,16 @@ def test_api_smoke(tmp_path, monkeypatch):
         status, meta = get(base, "/api/meta")
         assert status == 200
         assert meta["version"] == config.VERSION
-        assert meta["total"] == 17265
-        assert len(meta["sites"]) == 9
+        assert meta["total"] == 61539
+        assert len(meta["sites"]) == 15
 
         status, data = get(base, "/api/items?per_page=5")
-        assert status == 200 and data["total"] == 17265
+        assert status == 200 and data["total"] == 61539
         assert data["facets"].get("roles")
         assert "ratings" not in data["facets"]
 
         status, data = get(base, "/api/items?per_page=5&q=" + urllib.parse.quote("李允儿"))
-        assert data["total"] == 295
+        assert data["total"] == 297
 
         status, data = get(base, "/api/items?per_page=5&site=bilibili&role=" + urllib.parse.quote("女仆"))
         assert status == 200
@@ -67,6 +67,14 @@ def test_api_smoke(tmp_path, monkeypatch):
 
         status, data = get(base, "/api/items?per_page=5&site=youtube")
         assert data["total"] == 616
+
+        for site_key, expected in (
+            ("asmrone", 14000), ("asmrsp", 17947), ("niconico", 7000),
+            ("asmr521", 4485), ("ufov8", 184), ("applepodcast", 161),
+            ("bilibili", 4922),
+        ):
+            status, data = get(base, f"/api/items?per_page=1&site={site_key}")
+            assert status == 200 and data["total"] == expected, site_key
 
         status, data = get(base, "/api/items?per_page=5&page=2")
         assert status == 200 and data["page"] == 2

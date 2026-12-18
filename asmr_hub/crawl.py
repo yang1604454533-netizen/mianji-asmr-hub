@@ -6,8 +6,10 @@ SQLite as soon as it is parsed, and sources are independent of each other.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import logging
+import math
 import random
 import re
 import sqlite3
@@ -18,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -238,15 +240,18 @@ def wp_post_to_item(
     fallback_description: str = "",
     media: str = "video",
     access: str | None = None,
+    description_limit: int = 700,
 ) -> dict:
     title = clean_text(post.get("title", {}).get("rendered") or fallback_title)
     content = clean_text(post.get("content", {}).get("rendered") or "")
     excerpt = clean_text(post.get("excerpt", {}).get("rendered") or "")
     description = content or fallback_description
-    if len(description) > 700:
-        description = description[:699].rstrip() + "…"
+    if description_limit <= 0:
+        description = ""
+    elif len(description) > description_limit:
+        description = description[:description_limit - 1].rstrip() + "…"
     if not description:
-        description = excerpt
+        description = excerpt if description_limit > 0 else ""
     cats = [cat_map.get(int(c), "").strip() for c in post.get("categories") or []]
     cats = [c for c in cats if c]
     tags = [tag_map.get(int(t), "").strip() for t in post.get("tags") or []]
@@ -540,6 +545,8 @@ def crawl_wp_content(
     full: bool,
     page_limit: int | None = None,
     exclude_only: set[str] | None = None,
+    region_rules: dict[str, str] | None = None,
+    description_limit: int = 700,
 ) -> None:
     cat_map = load_wp_terms(base, "categories")
     tag_map = load_wp_terms(base, "tags")
@@ -562,6 +569,12 @@ def crawl_wp_content(
             region = "cn"
         elif "国外助眠" in cats:
             region = "overseas"
+        elif region_rules:
+            cat_text = " ".join(cats)
+            for needle, value in region_rules.items():
+                if needle in cat_text:
+                    region = value
+                    break
         media = media_default
         if any("音频" in c for c in cats):
             media = "audio"
@@ -582,6 +595,7 @@ def crawl_wp_content(
             tag_map=tag_map,
             media=media,
             access=access,
+            description_limit=description_limit,
         )
         items.append(item)
 
@@ -1027,6 +1041,10 @@ def _relative_date(text: str) -> str:
     text = (text or "").strip()
     if not text or "刚刚" in text or "just now" in text.lower():
         return now.strftime("%Y-%m-%d")
+    if "前天" in text:
+        return (now - timedelta(days=2)).strftime("%Y-%m-%d")
+    if "昨天" in text or "昨日" in text:
+        return (now - timedelta(days=1)).strftime("%Y-%m-%d")
     units_cn = {"秒": 0, "分钟": 0, "小时": 0, "天": 1, "周": 7, "个月": 30, "年": 365}
     match = re.search(r"(\d+)\s*(秒|分钟|小时|天|周|个月|年)前", text)
     if match:
@@ -1330,6 +1348,497 @@ def crawl_asmr_online(
 
 
 # ---------------------------------------------------------------------------
+# ASMR.one (Japanese doujin audio library)
+# ---------------------------------------------------------------------------
+
+ASMRONE_API = "https://api.asmr.one/api/works"
+ASMRONE_PAGE_SIZE = 500
+ASMRONE_MAX_PAGES = 28  # newest 14,000 works on a full crawl; incremental still picks up new ones
+
+
+def _asmrone_item(work: dict) -> dict | None:
+    work_id = work.get("id")
+    title = clean_text(work.get("title") or "")
+    if not work_id or not title:
+        return None
+    tags: list[str] = []
+    for tag in work.get("tags") or []:
+        zh = (tag.get("i18n") or {}).get("zh-cn") or {}
+        name = clean_text(zh.get("name") or tag.get("name") or "")
+        if name and name not in tags:
+            tags.append(name)
+    for va in work.get("vas") or []:
+        name = clean_text(va.get("name") or "")
+        if name and name not in tags:
+            tags.append(name)
+    circle = work.get("circle") or {}
+    author = clean_text(circle.get("name") or work.get("name") or "")
+    author_url = (
+        f"https://asmr.one/circles/{circle['id']}" if circle.get("id") else ""
+    )
+    cover = work.get("mainCoverUrl") or work.get("samCoverUrl") or (
+        f"https://api.asmr.one/api/cover/{work_id}.jpg?type=main"
+    )
+    return as_item(
+        item_id=f"asmrone:w:{work_id}",
+        site="asmrone",
+        kind="work",
+        media="audio",
+        title=title,
+        url=f"https://asmr.one/works/{work_id}",
+        image=cover,
+        author=author,
+        author_url=author_url,
+        description="",
+        source_categories=["ASMR.one"],
+        tags=tags[:12],
+        duration=int(work.get("duration") or 0) or None,
+        published=parse_date(work.get("release") or work.get("create_date")),
+        native_order=int(work_id),
+    )
+
+
+def crawl_asmrone(
+    conn: sqlite3.Connection,
+    *,
+    full: bool,
+    page_limit: int | None = None,
+):
+    page_size = ASMRONE_PAGE_SIZE
+    first = get_json(f"{ASMRONE_API}?page=1&pageSize={page_size}", timeout=60)
+    if not isinstance(first, dict) or not first.get("works"):
+        log.info("asmrone: no data")
+        return
+    total = int((first.get("pagination") or {}).get("totalCount") or 0)
+    total_pages = max(1, math.ceil(total / page_size)) if total else 1
+    existing = existing_ids(conn, "asmrone") if not full else set()
+    added = 0
+
+    def flush(works: list[dict]) -> int:
+        nonlocal added
+        items = []
+        for work in works:
+            item = _asmrone_item(work)
+            if item and item["id"] not in existing:
+                existing.add(item["id"])
+                items.append(item)
+        if items:
+            for start in range(0, len(items), 200):
+                upsert_items(conn, items[start:start + 200])
+            added += len(items)
+        return len(items)
+
+    if full or not existing:
+        max_pages = min(total_pages, page_limit or ASMRONE_MAX_PAGES)
+        flush(first.get("works") or [])
+        urls = [
+            f"{ASMRONE_API}?page={page}&pageSize={page_size}"
+            for page in range(2, max_pages + 1)
+        ]
+        for start in range(0, len(urls), 4):
+            batch = urls[start:start + 4]
+            for _, data in pmap(get_json, batch, workers=4, label="asmrone"):
+                if isinstance(data, dict):
+                    flush(data.get("works") or [])
+            log.info("asmrone: %d works (page %d/%d)", added, start + len(batch) + 1, max_pages)
+    else:
+        flush(first.get("works") or [])
+        max_pages = min(total_pages, page_limit or 120)
+        for page in range(2, max_pages + 1):
+            data = get_json(f"{ASMRONE_API}?page={page}&pageSize={page_size}", timeout=60)
+            if not isinstance(data, dict):
+                break
+            if flush(data.get("works") or []) == 0:
+                break
+    log.info("asmrone: %d new items", added)
+
+
+# ---------------------------------------------------------------------------
+# ASMR第一 / ASMR视频 (asmrdy.com player, asmrsp.com front-end)
+# ---------------------------------------------------------------------------
+
+ASMRDY_BASE = "https://www.asmrdy.com"
+ASMRDY_CATEGORIES = (
+    ("zg", "中国ASMR", "cn"),
+    ("hg", "韩国ASMR", "overseas"),
+    ("rb", "日本ASMR", "overseas"),
+    ("om", "欧美ASMR", "overseas"),
+)
+ASMRDY_REGION_RULES = {
+    "国内": "cn",
+    "国产": "cn",
+    "中国": "cn",
+    "国外": "overseas",
+    "日韩": "overseas",
+    "欧美": "overseas",
+    "韩国": "overseas",
+    "日本": "overseas",
+}
+
+
+def _asmrdy_native_id(slug: str) -> int:
+    try:
+        decoded = base64.b64decode(slug + "=" * (-len(slug) % 4)).decode("utf-8", "ignore")
+    except Exception:
+        decoded = ""
+    match = re.search(r"(\d+)", decoded)
+    if match:
+        return int(match.group(1))
+    match = re.search(r"(\d+)", slug)
+    return int(match.group(1)) if match else 0
+
+
+def _asmrdy_max_page(html: str) -> int:
+    pages = [int(x) for x in re.findall(r"/page/(\d+)", html or "")]
+    return max(pages) if pages else 1
+
+
+def _asmrdy_page_url(cat: str, page: int) -> str:
+    if page <= 1:
+        return f"{ASMRDY_BASE}/{cat}/"
+    return f"{ASMRDY_BASE}/{cat}/page/{page}"
+
+
+def _asmrdy_items(html: str, category: str, region: str | None) -> list[dict]:
+    soup = soup_of(html or "")
+    items: list[dict] = []
+    seen: set[str] = set()
+    for li in soup.select("li"):
+        anchor = li.find("a", href=re.compile(r"/v_play/"))
+        if not anchor:
+            continue
+        href = anchor.get("href") or ""
+        match = re.search(r"/v_play/([^/]+)\.html", href)
+        if not match:
+            continue
+        slug = match.group(1)
+        title = clean_text(anchor.get("title") or anchor.get_text(" ", strip=True))
+        if not title or len(title) < 2:
+            continue
+        native = _asmrdy_native_id(slug)
+        item_id = f"asmrsp:w:{native or slug}"
+        if item_id in seen:
+            continue
+        seen.add(item_id)
+        image = ""
+        image_tag = li.find("img")
+        if image_tag:
+            image = (
+                image_tag.get("data-original")
+                or image_tag.get("data-src")
+                or image_tag.get("src")
+                or ""
+            )
+            if image.startswith("data:"):
+                image = ""
+            if image and image.startswith("//"):
+                image = "https:" + image
+        duration_tag = li.select_one(".duration .qr") or li.select_one(".qr")
+        duration = parse_duration(duration_tag.get_text(strip=True)) if duration_tag else None
+        author = ""
+        author_url = ""
+        author_tag = li.select_one(".inzhuy.left-1")
+        if author_tag:
+            author = clean_text(author_tag.get_text(" ", strip=True))
+        author_link = li.find("a", class_="authorcss")
+        if author_link and author_link.get("href"):
+            author_url = absolute(ASMRDY_BASE, author_link.get("href"))
+        date_tag = li.select_one(".inzhuy.right-1")
+        published = _relative_date(date_tag.get_text(strip=True)) if date_tag else ""
+        items.append(as_item(
+            item_id=item_id,
+            site="asmrsp",
+            kind="work",
+            media="video",
+            title=title,
+            url=absolute(ASMRDY_BASE, href),
+            image=image,
+            author=author,
+            author_url=author_url,
+            description="",
+            source_categories=[category],
+            tags=[],
+            region=region,
+            access="member",
+            duration=duration,
+            published=published or None,
+            native_order=native,
+        ))
+    return items
+
+
+def crawl_asmrsp(
+    conn: sqlite3.Connection,
+    *,
+    full: bool,
+    page_limit: int | None = None,
+):
+    existing = existing_ids(conn, "asmrsp") if not full else set()
+    added = 0
+
+    def store(items: list[dict]) -> int:
+        nonlocal added
+        fresh = [item for item in items if item["id"] not in existing]
+        for item in fresh:
+            existing.add(item["id"])
+        if fresh:
+            for start in range(0, len(fresh), 200):
+                upsert_items(conn, fresh[start:start + 200])
+            added += len(fresh)
+        return len(fresh)
+
+    for cat, category, region in ASMRDY_CATEGORIES:
+        first_html = get_html(_asmrdy_page_url(cat, 1))
+        if not first_html:
+            log.info("asmrsp: %s page 1 failed", cat)
+            continue
+        max_page = _asmrdy_max_page(first_html)
+        if page_limit:
+            max_page = min(max_page, page_limit)
+        if full or not existing:
+            store(_asmrdy_items(first_html, category, region))
+            urls = [_asmrdy_page_url(cat, page) for page in range(2, max_page + 1)]
+            for start in range(0, len(urls), 6):
+                batch = urls[start:start + 6]
+                for _, html in pmap(get_html, batch, workers=6, label=f"asmrsp {cat}"):
+                    if html:
+                        store(_asmrdy_items(html, category, region))
+            log.info("asmrsp: %s done (%d total)", cat, added)
+        else:
+            html = first_html
+            page = 1
+            while html and page <= max_page:
+                if page > 1:
+                    html = get_html(_asmrdy_page_url(cat, page))
+                    if not html:
+                        break
+                if store(_asmrdy_items(html, category, region)) == 0:
+                    break
+                page += 1
+    log.info("asmrsp: %d new items", added)
+
+
+# ---------------------------------------------------------------------------
+# ASMR音声圈 (asmr521.com, WordPress)
+# ---------------------------------------------------------------------------
+
+ASMR521_REGION_RULES = {
+    "国内": "cn", "国产": "cn", "中国": "cn",
+    "国外": "overseas", "日韩": "overseas", "欧美": "overseas",
+    "韩国": "overseas", "日本": "overseas",
+}
+
+
+def crawl_asmr521(
+    conn: sqlite3.Connection,
+    *,
+    full: bool,
+    page_limit: int | None = None,
+):
+    crawl_wp_content(
+        conn,
+        site="asmr521",
+        base="https://www.asmr521.com",
+        media_default="audio",
+        full=full,
+        page_limit=page_limit,
+        region_rules=ASMR521_REGION_RULES,
+        description_limit=120,
+    )
+
+
+# ---------------------------------------------------------------------------
+# ASMR吧 (ufov8.com, WordPress)
+# ---------------------------------------------------------------------------
+
+
+def crawl_ufov8(
+    conn: sqlite3.Connection,
+    *,
+    full: bool,
+    page_limit: int | None = None,
+):
+    crawl_wp_content(
+        conn,
+        site="ufov8",
+        base="https://www.ufov8.com",
+        media_default="video",
+        full=full,
+        page_limit=page_limit,
+        region_rules=ASMRDY_REGION_RULES,
+        description_limit=120,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Niconico (snapshot search API)
+# ---------------------------------------------------------------------------
+
+NICONICO_API = "https://snapshot.search.nicovideo.jp/api/v2/snapshot/video/contents/search"
+NICONICO_PAGE_SIZE = 100
+NICONICO_FULL_LIMIT = 7000  # newest ASMR-titled videos on a full crawl
+NICONICO_FIELDS = "contentId,title,tags,thumbnailUrl,lengthSeconds,startTime,genre"
+
+
+def _niconico_fetch(offset: int, limit: int = NICONICO_PAGE_SIZE) -> dict | None:
+    params = {
+        "q": "ASMR",
+        "targets": "title",
+        "fields": NICONICO_FIELDS,
+        "_sort": "-startTime",
+        "_limit": limit,
+        "_offset": offset,
+        "_context": "asmrj-hub",
+    }
+    return get_json(f"{NICONICO_API}?{urlencode(params)}", timeout=30)
+
+
+def _niconico_item(entry: dict) -> dict | None:
+    content_id = clean_text(entry.get("contentId") or "")
+    title = clean_text(entry.get("title") or "")
+    if not content_id or not title:
+        return None
+    tags = [clean_text(tag) for tag in (entry.get("tags") or "").split()]
+    tags = [tag for tag in tags if tag][:12]
+    return as_item(
+        item_id=f"niconico:w:{content_id}",
+        site="niconico",
+        kind="work",
+        media="video",
+        title=title,
+        url=f"https://www.nicovideo.jp/watch/{content_id}",
+        image=entry.get("thumbnailUrl") or "",
+        author="",
+        description="",
+        source_categories=[clean_text(entry.get("genre") or "") or "Niconico"],
+        tags=tags,
+        duration=int(entry.get("lengthSeconds") or 0) or None,
+        published=parse_date(entry.get("startTime")),
+        native_order=int(re.sub(r"\D", "", content_id) or 0),
+    )
+
+
+def crawl_niconico(
+    conn: sqlite3.Connection,
+    *,
+    full: bool,
+    page_limit: int | None = None,
+):
+    first = _niconico_fetch(0, 1)
+    if not first:
+        log.info("niconico: no data")
+        return
+    total = int((first.get("meta") or {}).get("totalCount") or 0)
+    existing = existing_ids(conn, "niconico") if not full else set()
+    added = 0
+
+    def flush(entries: list[dict]) -> int:
+        nonlocal added
+        items = []
+        for entry in entries:
+            item = _niconico_item(entry)
+            if item and item["id"] not in existing:
+                existing.add(item["id"])
+                items.append(item)
+        if items:
+            for start in range(0, len(items), 200):
+                upsert_items(conn, items[start:start + 200])
+            added += len(items)
+        return len(items)
+
+    if full or not existing:
+        limit = min(total, page_limit * NICONICO_PAGE_SIZE if page_limit else NICONICO_FULL_LIMIT)
+        pages = max(1, math.ceil(limit / NICONICO_PAGE_SIZE))
+        offsets = [page * NICONICO_PAGE_SIZE for page in range(pages)]
+        data = _niconico_fetch(0)
+        if data:
+            flush(data.get("data") or [])
+        for start in range(1, len(offsets), 6):
+            batch = offsets[start:start + 6]
+            for _, payload in pmap(_niconico_fetch, batch, workers=6, label="niconico"):
+                if payload:
+                    flush(payload.get("data") or [])
+            log.info("niconico: %d items (page %d/%d)", added, start + len(batch), pages)
+    else:
+        max_pages = 100
+        for page in range(max_pages):
+            payload = _niconico_fetch(page * NICONICO_PAGE_SIZE)
+            if not payload:
+                break
+            if flush(payload.get("data") or []) == 0:
+                break
+    log.info("niconico: %d new items", added)
+
+
+# ---------------------------------------------------------------------------
+# Apple Podcasts (iTunes Search API)
+# ---------------------------------------------------------------------------
+
+ITUNES_SEARCH_API = "https://itunes.apple.com/search"
+APPLE_PODCAST_TERMS = ("ASMR", "助眠 ASMR")
+APPLE_PODCAST_COUNTRIES = ("US", "CN", "JP")
+
+
+def _apple_podcast_item(entry: dict) -> dict | None:
+    collection_id = entry.get("collectionId")
+    title = clean_text(entry.get("collectionName") or "")
+    if not collection_id or not title:
+        return None
+    genres = entry.get("genres") or []
+    if isinstance(genres, str):
+        genres = [genres]
+    tags = [clean_text(genre) for genre in genres if clean_text(genre)]
+    return as_item(
+        item_id=f"applepodcast:w:{collection_id}",
+        site="applepodcast",
+        kind="work",
+        media="audio",
+        title=title,
+        url=entry.get("trackViewUrl") or entry.get("collectionViewUrl") or "",
+        image=entry.get("artworkUrl600") or entry.get("artworkUrl100") or "",
+        author=clean_text(entry.get("artistName") or ""),
+        description="",
+        source_categories=["Apple 播客"],
+        tags=tags,
+        access="free",
+        published=parse_date(entry.get("releaseDate")),
+        native_order=int(collection_id),
+    )
+
+
+def crawl_applepodcast(
+    conn: sqlite3.Connection,
+    *,
+    full: bool,
+    page_limit: int | None = None,
+):
+    results: dict[int, dict] = {}
+    for term in APPLE_PODCAST_TERMS:
+        for country in APPLE_PODCAST_COUNTRIES:
+            query = urlencode({
+                "term": term,
+                "media": "podcast",
+                "entity": "podcast",
+                "limit": 200,
+                "country": country,
+            })
+            data = get_json(f"{ITUNES_SEARCH_API}?{query}", timeout=30)
+            for entry in (data or {}).get("results") or []:
+                cid = entry.get("collectionId")
+                if cid:
+                    results[int(cid)] = entry
+    existing = existing_ids(conn, "applepodcast") if not full else set()
+    items = []
+    for cid in sorted(results):
+        item = _apple_podcast_item(results[cid])
+        if item and item["id"] not in existing:
+            items.append(item)
+    if items:
+        upsert_items(conn, items)
+    log.info("applepodcast: %d new items", len(items))
+
+
+# ---------------------------------------------------------------------------
 # Lightweight "is there anything new?" checks (run on every launch)
 # ---------------------------------------------------------------------------
 
@@ -1479,6 +1988,48 @@ def _check_asmr_online(conn: sqlite3.Connection) -> bool:
     return False
 
 
+def _check_asmrone(conn: sqlite3.Connection) -> bool:
+    data = get_json(f"{ASMRONE_API}?page=1&pageSize=10", timeout=45)
+    works = data.get("works") if isinstance(data, dict) else None
+    for work in works or []:
+        work_id = work.get("id")
+        if work_id and not _db_has_item(conn, f"asmrone:w:{work_id}"):
+            return True
+    return False
+
+
+def _check_asmrsp(conn: sqlite3.Connection) -> bool:
+    html = get_html(f"{ASMRDY_BASE}/qbasmr/")
+    if not html:
+        return False
+    for item in _asmrdy_items(html, "所有ASMR", None):
+        if not _db_has_item(conn, item["id"]):
+            return True
+    return False
+
+
+def _check_niconico(conn: sqlite3.Connection) -> bool:
+    payload = _niconico_fetch(0, 10)
+    for entry in (payload or {}).get("data") or []:
+        content_id = clean_text(entry.get("contentId") or "")
+        if content_id and not _db_has_item(conn, f"niconico:w:{content_id}"):
+            return True
+    return False
+
+
+def _check_applepodcast(conn: sqlite3.Connection) -> bool:
+    query = urlencode({
+        "term": "ASMR", "media": "podcast", "entity": "podcast",
+        "limit": 5, "country": "US",
+    })
+    data = get_json(f"{ITUNES_SEARCH_API}?{query}", timeout=30)
+    for entry in (data or {}).get("results") or []:
+        cid = entry.get("collectionId")
+        if cid and not _db_has_item(conn, f"applepodcast:w:{cid}"):
+            return True
+    return False
+
+
 def site_needs_update(conn: sqlite3.Connection, site: str) -> bool:
     """One cheap request (or a few) to decide whether a site has new items."""
     try:
@@ -1506,6 +2057,18 @@ def site_needs_update(conn: sqlite3.Connection, site: str) -> bool:
             return _check_sleepisland(conn)
         if site == "asmronline":
             return _check_asmr_online(conn)
+        if site == "asmr521":
+            return _check_wp_site(conn, site, "https://www.asmr521.com")
+        if site == "ufov8":
+            return _check_wp_site(conn, site, "https://www.ufov8.com")
+        if site == "asmrsp":
+            return _check_asmrsp(conn)
+        if site == "asmrone":
+            return _check_asmrone(conn)
+        if site == "niconico":
+            return _check_niconico(conn)
+        if site == "applepodcast":
+            return _check_applepodcast(conn)
     except Exception:
         log.warning("update check failed for %s", site, exc_info=True)
         return False
@@ -1537,6 +2100,12 @@ SOURCES: dict[str, Callable[..., None]] = {
     "youtube": crawl_youtube,
     "sleepisland": crawl_sleepisland,
     "asmronline": crawl_asmr_online,
+    "asmr521": crawl_asmr521,
+    "ufov8": crawl_ufov8,
+    "asmrsp": crawl_asmrsp,
+    "asmrone": crawl_asmrone,
+    "niconico": crawl_niconico,
+    "applepodcast": crawl_applepodcast,
 }
 
 

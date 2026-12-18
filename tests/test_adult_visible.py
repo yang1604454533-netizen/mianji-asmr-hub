@@ -25,7 +25,7 @@ def test_adult_items_are_visible_everywhere(tmp_path, monkeypatch):
     try:
         status, meta = get(base, "/api/meta")
         assert status == 200
-        assert meta["total"] == 17265
+        assert meta["total"] == 61539
 
         status, data = get(base, "/api/items?per_page=5&q=R18")
         assert status == 200
